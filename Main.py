@@ -138,8 +138,8 @@ class MultiPlanarViewer(QMainWindow):
         # Create brightness slider
         self.brightness_slider = QSlider()
         self.brightness_slider.setOrientation(Qt.Horizontal)
-        self.brightness_slider.setRange(-500, 100)  # Adjust the range as needed
-        self.brightness_slider.setValue(int(self.brightness * 1000))
+        self.brightness_slider.setRange(-255, 255)  # Adjust the range as needed
+        self.brightness_slider.setValue(int(self.brightness))
         self.brightness_slider.valueChanged.connect(self.update_brightness)
         self.brightness_slider.setFixedWidth(200)
 
@@ -160,8 +160,62 @@ class MultiPlanarViewer(QMainWindow):
         # Add sliders layout to main layout
         self.layout.addLayout(slider_layout)
 
+        # Initialize plots
+        self.init_plots()
+
         # Show description popup on startup without blocking the viewer
         self.show_description_popup()
+
+    def get_slice_image(self, view_type):
+        if view_type == 'axial':
+            img = np.rot90(self.image[self.axial_slice, :, :], 2)
+        elif view_type == 'coronal':
+            img = np.rot90(self.image[:, self.coronal_slice, :], 2)
+        elif view_type == 'sagittal':
+            img = np.rot90(self.image[:, :, self.sagittal_slice], 2)
+        return self.apply_contrast_brightness(img)
+
+    def init_plots(self):
+        # Define custom layout
+        self.axial_ax = self.fig.add_subplot(221)  # Top left
+        self.sagittal_ax = self.fig.add_subplot(222)  # Top right
+        self.coronal_ax = self.fig.add_subplot(224)  # Bottom right
+
+        # Set background color to black
+        self.axial_ax.set_facecolor('black')
+        self.sagittal_ax.set_facecolor('black')
+        self.coronal_ax.set_facecolor('black')
+
+        # Get initial images
+        axial_image = self.get_slice_image('axial')
+        coronal_image = self.get_slice_image('coronal')
+        sagittal_image = self.get_slice_image('sagittal')
+
+        # Plot images and store references
+        self.axial_im = self.axial_ax.imshow(axial_image, cmap='gray', extent=[0, axial_image.shape[1], axial_image.shape[0], 0])
+        self.coronal_im = self.coronal_ax.imshow(coronal_image, cmap='gray', extent=[0, coronal_image.shape[1], coronal_image.shape[0], 0])
+        self.sagittal_im = self.sagittal_ax.imshow(sagittal_image, cmap='gray', extent=[0, sagittal_image.shape[1], sagittal_image.shape[0], 0])
+
+        # Initialize crosshair lines
+        self.axial_h_line = self.axial_ax.axhline(axial_image.shape[0] - self.coronal_slice, color='b', linestyle='--')
+        self.axial_v_line = self.axial_ax.axvline(axial_image.shape[1] - self.sagittal_slice, color='b', linestyle='--')
+
+        self.sagittal_h_line = self.sagittal_ax.axhline(sagittal_image.shape[0] - self.axial_slice, color='b', linestyle='--')
+        self.sagittal_v_line = self.sagittal_ax.axvline(sagittal_image.shape[1] - self.coronal_slice, color='b', linestyle='--')
+
+        self.coronal_h_line = self.coronal_ax.axhline(coronal_image.shape[0] - self.axial_slice, color='b', linestyle='--')
+        self.coronal_v_line = self.coronal_ax.axvline(coronal_image.shape[1] - self.sagittal_slice, color='b', linestyle='--')
+
+        # Remove ticks and set titles
+        self.axial_ax.set_title(f'Axial Slice {self.axial_slice}')
+        self.sagittal_ax.set_title(f'Sagittal Slice {self.sagittal_slice}')
+        self.coronal_ax.set_title(f'Coronal Slice {self.coronal_slice}')
+
+        for ax in [self.axial_ax, self.sagittal_ax, self.coronal_ax]:
+            ax.set_xticks([])
+            ax.set_yticks([])
+
+        self.fig.tight_layout()
 
     def update_contrast(self, value):
         """Update the contrast based on slider value."""
@@ -171,7 +225,7 @@ class MultiPlanarViewer(QMainWindow):
 
     def update_brightness(self, value):
         """Update the brightness based on slider value."""
-        self.brightness = value / 100.0
+        self.brightness = value
         self.brightness_label.setText(f"Brightness: {self.brightness:.2f}")
         self.plot_images()  # Re-draw the images with updated brightness
 
@@ -318,7 +372,7 @@ class MultiPlanarViewer(QMainWindow):
 
             # Adjust zoom (vertical movement)
             zoom_speed = 0.01
-            zoom_change = 1 + dy * zoom_speed
+            zoom_change = np.exp(dy * zoom_speed)
 
             if event.inaxes == self.axial_ax:
                 self.zoom_factor['axial'] *= zoom_change
@@ -387,69 +441,55 @@ class MultiPlanarViewer(QMainWindow):
         return np.clip((image - image.min()) * self.contrast + self.brightness, 0, 255).astype(np.uint8)
 
     def plot_images(self):
-        self.fig.clear()
+        # Update image data
+        axial_image = self.get_slice_image('axial')
+        coronal_image = self.get_slice_image('coronal')
+        sagittal_image = self.get_slice_image('sagittal')
 
-        # Apply contrast and brightness to the images
-        axial_image = self.apply_contrast_brightness(np.rot90(self.image[self.axial_slice, :, :], 2))
-        coronal_image = self.apply_contrast_brightness(np.rot90(self.image[:, self.coronal_slice, :], 2))
-        sagittal_image = self.apply_contrast_brightness(np.rot90(self.image[:, :, self.sagittal_slice], 2))
+        self.axial_im.set_data(axial_image)
+        self.coronal_im.set_data(coronal_image)
+        self.sagittal_im.set_data(sagittal_image)
 
-        # Define custom layout
-        self.axial_ax = self.fig.add_subplot(221)  # Top left
-        self.sagittal_ax = self.fig.add_subplot(222)  # Top right
-        self.coronal_ax = self.fig.add_subplot(224)  # Bottom right
+        # Update Crosshairs
+        self.axial_h_line.set_ydata([axial_image.shape[0] - self.coronal_slice] * 2)
+        self.axial_v_line.set_xdata([axial_image.shape[1] - self.sagittal_slice] * 2)
 
-        # Set background color to black
-        self.axial_ax.set_facecolor('black')
-        self.sagittal_ax.set_facecolor('black')
-        self.coronal_ax.set_facecolor('black')
+        self.sagittal_h_line.set_ydata([sagittal_image.shape[0] - self.axial_slice] * 2)
+        self.sagittal_v_line.set_xdata([sagittal_image.shape[1] - self.coronal_slice] * 2)
 
-        # Plot axial slice
-        self.axial_ax.imshow(axial_image, cmap='gray', extent=[0, axial_image.shape[1], axial_image.shape[0], 0])
+        self.coronal_h_line.set_ydata([coronal_image.shape[0] - self.axial_slice] * 2)
+        self.coronal_v_line.set_xdata([coronal_image.shape[1] - self.sagittal_slice] * 2)
+
+        # Update limits (Zoom/Pan)
+        # Axial
         center_x = axial_image.shape[1] / 2 + self.pan_axes['axial'][0]
         center_y = axial_image.shape[0] / 2 + self.pan_axes['axial'][1]
         self.axial_ax.set_xlim(center_x - axial_image.shape[1] / (2 * self.zoom_factor['axial']),
                                center_x + axial_image.shape[1] / (2 * self.zoom_factor['axial']))
         self.axial_ax.set_ylim(center_y + axial_image.shape[0] / (2 * self.zoom_factor['axial']),
                                center_y - axial_image.shape[0] / (2 * self.zoom_factor['axial']))
-        self.axial_ax.axhline(axial_image.shape[0] - self.coronal_slice, color='b', linestyle='--')
-        self.axial_ax.axvline(axial_image.shape[1] - self.sagittal_slice, color='b', linestyle='--')
-        self.axial_ax.set_title(f'Axial Slice {self.axial_slice}')
-        self.axial_ax.set_xticks([])
-        self.axial_ax.set_yticks([])
 
-        # Plot sagittal slice (similar changes as axial)
-        self.sagittal_ax.imshow(sagittal_image, cmap='gray',
-                                extent=[0, sagittal_image.shape[1], sagittal_image.shape[0], 0])
+        # Sagittal
         center_x = sagittal_image.shape[1] / 2 + self.pan_axes['sagittal'][0]
         center_y = sagittal_image.shape[0] / 2 + self.pan_axes['sagittal'][1]
         self.sagittal_ax.set_xlim(center_x - sagittal_image.shape[1] / (2 * self.zoom_factor['sagittal']),
                                   center_x + sagittal_image.shape[1] / (2 * self.zoom_factor['sagittal']))
         self.sagittal_ax.set_ylim(center_y + sagittal_image.shape[0] / (2 * self.zoom_factor['sagittal']),
                                   center_y - sagittal_image.shape[0] / (2 * self.zoom_factor['sagittal']))
-        self.sagittal_ax.axhline(sagittal_image.shape[0] - self.axial_slice, color='b', linestyle='--')
-        self.sagittal_ax.axvline(sagittal_image.shape[1] - self.coronal_slice, color='b', linestyle='--')
-        self.sagittal_ax.set_title(f'Sagittal Slice {self.sagittal_slice}')
-        self.sagittal_ax.set_xticks([])
-        self.sagittal_ax.set_yticks([])
 
-        # Plot coronal slice (similar changes as axial)
-        self.coronal_ax.imshow(coronal_image, cmap='gray',
-                               extent=[0, coronal_image.shape[1], coronal_image.shape[0], 0])
+        # Coronal
         center_x = coronal_image.shape[1] / 2 + self.pan_axes['coronal'][0]
         center_y = coronal_image.shape[0] / 2 + self.pan_axes['coronal'][1]
         self.coronal_ax.set_xlim(center_x - coronal_image.shape[1] / (2 * self.zoom_factor['coronal']),
                                  center_x + coronal_image.shape[1] / (2 * self.zoom_factor['coronal']))
         self.coronal_ax.set_ylim(center_y + coronal_image.shape[0] / (2 * self.zoom_factor['coronal']),
                                  center_y - coronal_image.shape[0] / (2 * self.zoom_factor['coronal']))
-        self.coronal_ax.axhline(coronal_image.shape[0] - self.axial_slice, color='b', linestyle='--')
-        self.coronal_ax.axvline(coronal_image.shape[1] - self.sagittal_slice, color='b', linestyle='--')
-        self.coronal_ax.set_title(f'Coronal Slice {self.coronal_slice}')
-        self.coronal_ax.set_xticks([])
-        self.coronal_ax.set_yticks([])
 
-        # Update the canvas
-        self.fig.tight_layout()
+        # Update titles
+        self.axial_ax.set_title(f'Axial Slice {self.axial_slice}')
+        self.sagittal_ax.set_title(f'Sagittal Slice {self.sagittal_slice}')
+        self.coronal_ax.set_title(f'Coronal Slice {self.coronal_slice}')
+
         self.canvas.draw()
 
 
